@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { colorAt, colorsBackground, colorsInUse, effectiveDietOrder, joinColors, splitColors, moveDiet, moveDietTo, sortByDietOrder, sortByTierAndDiet, stickerColorKey, tierDietGroups } from '@/components/lunch-dinner-stickers/ld-diet-order';
+import { colorAt, colorsBackground, colorsInUse, effectiveDietOrder, joinColors, splitColors, moveDiet, moveDietTo, sortByDietOrder, sortByTierAndDiet, stickerColorKey, stickerOptionCount, tierDietGroups } from '@/components/lunch-dinner-stickers/ld-diet-order';
 
 describe('effectiveDietOrder', () => {
   it('puts saved diets first and appends new ones in incoming order', () => {
@@ -142,5 +142,35 @@ describe('الستيكر متعدد الألوان', () => {
     expect(colorAt('#f00,#00f', 0.7)).toBe('#00f');
     expect(colorAt('#f00,#00f', 1)).toBe('#00f');
     expect(colorAt(undefined, 0.5)).toBeUndefined();
+  });
+});
+
+describe('sortByTierAndDiet — الفرز بعدد خيارات الستيكر', () => {
+  const ben = (id: string, diet: string, flags: Partial<Record<'no_fish' | 'no_pasta' | 'no_sandwich' | 'low_carb' | 'custom_ld_meals', boolean>> = {}) =>
+    ({ id, diet_type: diet, ...flags });
+  const items = [
+    ben('a', 'سكري'),
+    ben('b', 'سكري', { no_fish: true, no_pasta: true }),
+    ben('c', 'سكري', { no_fish: true }),
+    ben('d', 'كلوي', { no_fish: true, no_pasta: true, no_sandwich: true }),
+    ben('e', 'سكري', { low_carb: true }),
+    ben('f', 'سكري', { low_carb: true, no_fish: true }),
+  ];
+  const ids = (xs: { id: string }[]) => xs.map(x => x.id).join('');
+
+  it('بدون فرز يبقى الترتيب الأصلي داخل النظام', () => {
+    expect(ids(sortByTierAndDiet(items, b => b, []))).toBe('abcdef');
+  });
+
+  it('الأكثر خيارات أولاً داخل كل نظام بدون خلط الأنظمة', () => {
+    expect(ids(sortByTierAndDiet(items, b => b, [], 'default', ['most', 'none', 'none']))).toBe('bcadef');
+  });
+
+  it('كل قسم بإعداده المستقل', () => {
+    expect(ids(sortByTierAndDiet(items, b => b, [], 'default', ['least', 'most', 'none']))).toBe('acbdfe');
+  });
+
+  it('stickerOptionCount يعدّ رموز الستيكر فقط', () => {
+    expect(stickerOptionCount({ no_fish: true, low_carb: true, custom_ld_meals: true })).toBe(2);
   });
 });

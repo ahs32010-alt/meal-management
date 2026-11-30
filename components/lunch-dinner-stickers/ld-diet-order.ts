@@ -5,6 +5,8 @@
  * أو من أمر تشغيل سابق)، وقد تظهر أنظمة جديدة لم تُرتَّب بعد — تذهب للآخر أبجدياً.
  */
 
+import { STICKER_FLAGS } from '@/lib/sticker-flags';
+
 export const NO_DIET = '';
 
 /** الترتيب الفعلي للأنظمة الموجودة: المحفوظ أولاً، ثم الجديد بترتيبه الوارد. */
@@ -137,7 +139,24 @@ export interface TierInput {
   code?: string | null;
   villa?: string | null;
   low_carb?: boolean;
+  no_fish?: boolean;
+  no_pasta?: boolean;
+  no_sandwich?: boolean;
   custom_ld_meals?: boolean;
+}
+
+// ── الفرز بعدد خيارات الستيكر (داخل كل نظام، ولكل قسم إعداده) ────────────────
+/** بدون / الأكثر خيارات أولاً / الأقل خيارات أولاً */
+export type OptionsSort = 'none' | 'most' | 'least';
+export type TierOptionsSort = [OptionsSort, OptionsSort, OptionsSort];
+export const DEFAULT_TIER_OPTIONS_SORT: TierOptionsSort = ['none', 'none', 'none'];
+export const OPTIONS_SORT_LABELS: Record<OptionsSort, string> = {
+  none: 'بدون', most: 'الأكثر خيارات أولاً', least: 'الأقل خيارات أولاً',
+};
+
+/** عدد خيارات ستيكر الغداء والعشاء المؤشَّرة للمستفيد (نفس الرموز المطبوعة على الستيكر) */
+export function stickerOptionCount(b: TierInput): number {
+  return STICKER_FLAGS.reduce((n, f) => n + (b[f.key] ? 1 : 0), 0);
 }
 
 export function stickerTier(b: TierInput): StickerTier {
@@ -198,6 +217,7 @@ function compareNatural(a?: string | null, b?: string | null): number {
 /** فرز بالمرتبة أولاً، ثم بترتيب الأنظمة داخل المرتبة، ثم (الكود/الفيلا أو) الترتيب الأصلي. */
 export function sortByTierAndDiet<T>(
   items: T[], getBen: (item: T) => TierInput, saved: string[], within: WithinDietSort = 'default',
+  optionsSort: TierOptionsSort = DEFAULT_TIER_OPTIONS_SORT,
 ): T[] {
   const rank = new Map<string, number>();
   tierDietGroups(items, getBen, saved).forEach((g, t) =>
@@ -207,10 +227,12 @@ export function sortByTierAndDiet<T>(
       const b = getBen(item);
       const t = stickerTier(b);
       const diet = b.diet_type?.trim() ?? NO_DIET;
-      return { item, b, i, t, r: diet ? rank.get(tierKey(t, diet)) ?? Infinity : Infinity };
+      return { item, b, i, t, r: diet ? rank.get(tierKey(t, diet)) ?? Infinity : Infinity, o: stickerOptionCount(b) };
     })
     .sort((a, b) =>
       a.t - b.t || a.r - b.r
+      // نفس القسم ونفس النظام ← عدد الخيارات حسب إعداد القسم
+      || (optionsSort[a.t] === 'most' ? b.o - a.o : optionsSort[a.t] === 'least' ? a.o - b.o : 0)
       || (within === 'code' ? compareNatural(a.b.code, b.b.code)
         : within === 'villa' ? compareNatural(a.b.villa, b.b.villa) || compareNatural(a.b.code, b.b.code)
         : 0)

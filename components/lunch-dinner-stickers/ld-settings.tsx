@@ -11,7 +11,8 @@ import { supabase } from '@/lib/supabase-client';
 import {
   TIER_LABELS, moveDiet, moveDietTo, NO_DIET, tierKey, type StickerTier,
   WITHIN_DIET_SORT_LABELS, type WithinDietSort,
-  colorsBackground,
+  colorsBackground, DEFAULT_TIER_OPTIONS_SORT, OPTIONS_SORT_LABELS,
+  type OptionsSort, type TierOptionsSort,
 } from './ld-diet-order';
 import { fetchDietLabels, getDietLabelColors, onDietLabelColors } from './ld-fetch';
 import ColorPicker from '@/components/shared/ColorPicker';
@@ -21,6 +22,7 @@ export const DIET_COLORS_KEY = 'ldDietColorsV2'; // V2: ألوان من الأن
 export const DIET_ORDER_KEY = 'ldDietOrder';
 export const HIDDEN_COLORS_KEY = 'ldHiddenColors';
 export const WITHIN_SORT_KEY = 'ldWithinDietSort';
+export const OPTIONS_SORT_KEY = 'ldTierOptionsSort';
 
 export const PRESETS = [
   { w: '10', h: '10' },
@@ -92,6 +94,9 @@ export interface LdSettings {
   /** الترتيب داخل كل نظام غذائي (الافتراضي / الكود / الفيلا) — محفوظ على هذا الجهاز */
   withinSort: WithinDietSort;
   setWithinSort: (v: WithinDietSort) => void;
+  /** فرز كل قسم (الأنظمة / Ⓡ / المخصصة) بعدد خيارات الستيكر داخل كل نظام — محفوظ على هذا الجهاز */
+  tierOptionsSort: TierOptionsSort;
+  setTierOptionsSort: (tier: number, v: OptionsSort) => void;
 }
 
 export function useLdStickerSettings(): LdSettings {
@@ -103,6 +108,7 @@ export function useLdStickerSettings(): LdSettings {
   const [showDietOrder, setShowDietOrderState] = useState(true);
   const [sharedSettings, setSharedSettings] = useState(true);
   const [withinSort, setWithinSortState] = useState<WithinDietSort>('default');
+  const [tierOptionsSort, setTierOptionsSortState] = useState<TierOptionsSort>(DEFAULT_TIER_OPTIONS_SORT);
 
   useEffect(() => {
     // كاش محلي فوري
@@ -117,6 +123,10 @@ export function useLdStickerSettings(): LdSettings {
       if (hidden) setHiddenColorsState(JSON.parse(hidden) as string[]);
       const within = localStorage.getItem(WITHIN_SORT_KEY);
       if (within === 'code' || within === 'villa') setWithinSortState(within);
+      const opts = JSON.parse(localStorage.getItem(OPTIONS_SORT_KEY) ?? 'null') as unknown;
+      if (Array.isArray(opts) && opts.length === 3 && opts.every(v => v in OPTIONS_SORT_LABELS)) {
+        setTierOptionsSortState(opts as TierOptionsSort);
+      }
     } catch {}
     // الترتيب وإظهاره: مشتركان في sticker_settings (لو الترقية اتشغّلت)
     (async () => {
@@ -189,6 +199,15 @@ export function useLdStickerSettings(): LdSettings {
     try { localStorage.setItem(WITHIN_SORT_KEY, v); } catch {}
   }, []);
 
+  const setTierOptionsSort = useCallback((tier: number, v: OptionsSort) => {
+    setTierOptionsSortState(prev => {
+      const next = [...prev] as TierOptionsSort;
+      next[tier] = v;
+      try { localStorage.setItem(OPTIONS_SORT_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }, []);
+
   const saveHidden = (next: string[]) => {
     try { localStorage.setItem(HIDDEN_COLORS_KEY, JSON.stringify(next)); } catch {}
     return next;
@@ -224,7 +243,7 @@ export function useLdStickerSettings(): LdSettings {
     headerUrl, uploading, uploadHeader, removeHeader, dietColors, dietOrder, setDietOrder,
     hiddenColors, toggleHiddenColor, showAllColors,
     showDietOrder, setShowDietOrder, sharedSettings,
-    withinSort, setWithinSort,
+    withinSort, setWithinSort, tierOptionsSort, setTierOptionsSort,
   };
 }
 
@@ -702,12 +721,54 @@ export function DietGroupHeader({ diet, color, count, index }: {
 }
 
 // ── عنوان مرتبة الفرز (العادي / الكاربوهيدرات / أخرى / وجبات مخصصة) ───────────
-export function TierSectionHeader({ index, label, count }: { index: number; label: string; count: number }) {
+export function TierSectionHeader({ index, label, count, optionCounts, sort, onSortChange }: {
+  index: number;
+  label: string;
+  count: number;
+  /** عدد الستيكرات حسب عدد خياراتها (المفتاح = عدد الخيارات) */
+  optionCounts?: Map<number, number>;
+  sort?: OptionsSort;
+  onSortChange?: (v: OptionsSort) => void;
+}) {
+  const dist = optionCounts
+    ? [...optionCounts.entries()].sort((a, b) => b[0] - a[0])
+    : [];
   return (
-    <div className="w-full flex items-center gap-2 mt-4 first:mt-0 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-100">
-      <span className="text-sm font-extrabold text-emerald-700">{index}.</span>
-      <span className="text-sm font-extrabold text-emerald-800">{label}</span>
-      <span className="text-xs text-emerald-600">({count} ستيكر)</span>
+    <div className="w-full mt-4 first:mt-0 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-100">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-extrabold text-emerald-700">{index}.</span>
+          <span className="text-sm font-extrabold text-emerald-800">{label}</span>
+          <span className="text-xs text-emerald-600">({count} ستيكر)</span>
+        </div>
+        {sort && onSortChange && (
+          <div className="flex items-center gap-2 ms-auto">
+            <span className="text-[11px] font-semibold text-emerald-700 whitespace-nowrap">فرز بعدد الخيارات:</span>
+            <div role="radiogroup" aria-label={`فرز ${label} بعدد الخيارات`}
+              className="inline-flex rounded-lg border border-emerald-200 bg-white p-0.5 shadow-sm">
+              {(Object.keys(OPTIONS_SORT_LABELS) as OptionsSort[]).map(v => (
+                <button key={v} type="button" role="radio" aria-checked={sort === v}
+                  onClick={() => onSortChange(v)}
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap ${
+                    sort === v ? 'bg-emerald-600 text-white shadow' : 'text-slate-600 hover:bg-emerald-50'}`}>
+                  {v === 'most' ? '↓ ' : v === 'least' ? '↑ ' : ''}{OPTIONS_SORT_LABELS[v]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+      {dist.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+          {dist.map(([n, c]) => (
+            <span key={n} className="inline-flex items-center gap-1 rounded-full bg-white border border-emerald-100 px-2 py-0.5 text-[10px] text-slate-600">
+              <span className="font-bold text-emerald-700">{n === 0 ? 'بلا خيارات' : n === 1 ? 'خيار واحد' : n === 2 ? 'خياران' : `${n} خيارات`}</span>
+              <span className="text-slate-400">·</span>
+              <span>{c} ستيكر</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

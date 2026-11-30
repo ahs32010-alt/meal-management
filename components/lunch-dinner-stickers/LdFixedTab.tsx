@@ -16,7 +16,7 @@ import {
   SizeFields, customLdFilterSuffix, matchesCustomLdFilter, type CustomLdFilter,
   colorFilterSuffix, matchesColorFilter, type ColorFilter, type LdSettings,
 } from './ld-settings';
-import { TIER_LABELS, colorsInUse, sortByTierAndDiet, stickerColorKey, stickerTier, tierDietGroups } from './ld-diet-order';
+import { TIER_LABELS, colorsInUse, sortByTierAndDiet, stickerColorKey, stickerOptionCount, stickerTier, tierDietGroups } from './ld-diet-order';
 // `./ld-word-export` pulls in the docx package (~140KB). Loaded lazily on demand.
 
 /**
@@ -53,7 +53,7 @@ export default function LdFixedTab({ settings }: { settings: LdSettings }) {
   const [colorFilter, setColorFilter] = useState<ColorFilter>('all');
   const [customLdFilter, setCustomLdFilter] = useState<CustomLdFilter>('all');
 
-  const { headerUrl, dietColors, dietOrder, hiddenColors, withinSort } = settings;
+  const { headerUrl, dietColors, dietOrder, hiddenColors, withinSort, tierOptionsSort, setTierOptionsSort } = settings;
 
   const w = Math.min(Math.max(parseFloat(sizeWidth) || 10, 2), 30);
   const h = Math.min(Math.max(parseFloat(sizeHeight) || 10, 2), 30);
@@ -89,8 +89,8 @@ export default function LdFixedTab({ settings }: { settings: LdSettings }) {
   const visibleBeneficiaries = useMemo(() => {
     const filtered = colorFiltered.filter(b => !hiddenColors.includes(stickerColorKey(dietOf(b), dietColors)));
     // ترتيب ثابت دائماً: كل الأنظمة ← Ⓡ ← وجبات مخصصة (الأنظمة أبجدياً والعادي أولاً)
-    return sortByTierAndDiet(filtered, b => b, dietOrder, withinSort);
-  }, [colorFiltered, hiddenColors, dietColors, dietOrder, withinSort]);
+    return sortByTierAndDiet(filtered, b => b, dietOrder, withinSort, tierOptionsSort);
+  }, [colorFiltered, hiddenColors, dietColors, dietOrder, withinSort, tierOptionsSort]);
   // نفس مجموعات الفرز للوحة الترتيب — من القائمة كاملة قبل إخفاء الألوان
   const tierGroups = useMemo(
     () => tierDietGroups(beneficiaries, b => b, dietOrder),
@@ -107,6 +107,15 @@ export default function LdFixedTab({ settings }: { settings: LdSettings }) {
   const tierCounts = useMemo(() => {
     const c = [0, 0, 0];
     visibleBeneficiaries.forEach(b => { c[stickerTier(b)]++; });
+    return c;
+  }, [visibleBeneficiaries]);
+  // توزيع الستيكرات على عدد الخيارات في كل قسم — يظهر في عنوان القسم
+  const tierOptionCounts = useMemo(() => {
+    const c = [new Map<number, number>(), new Map<number, number>(), new Map<number, number>()];
+    visibleBeneficiaries.forEach(b => {
+      const m = c[stickerTier(b)], n = stickerOptionCount(b);
+      m.set(n, (m.get(n) ?? 0) + 1);
+    });
     return c;
   }, [visibleBeneficiaries]);
 
@@ -239,7 +248,9 @@ export default function LdFixedTab({ settings }: { settings: LdSettings }) {
             const newGroup = (!prev || groupKeyOf(prev) !== groupKeyOf(ben));
             return (
               <Fragment key={ben.id}>
-                {newTier && <TierSectionHeader index={tier + 1} label={TIER_LABELS[tier]} count={tierCounts[tier]} />}
+                {newTier && <TierSectionHeader index={tier + 1} label={TIER_LABELS[tier]} count={tierCounts[tier]}
+                  optionCounts={tierOptionCounts[tier]} sort={tierOptionsSort[tier]}
+                  onSortChange={v => setTierOptionsSort(tier, v)} />}
                 {newGroup && (
                   <DietGroupHeader diet={diet} color={dietColors[diet]} count={groupCounts.get(groupKeyOf(ben)) ?? 0}
                     index={[...groupCounts.keys()].indexOf(groupKeyOf(ben)) + 1} />
