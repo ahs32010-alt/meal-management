@@ -66,29 +66,66 @@ export function fetchDietLabels(): Promise<Map<string, string>> {
 
 let labelsInflight: Promise<Map<string, string>> | null = null;
 
+// ── ألوان الأنظمة مع أسمائها من نفس القراءة ─────────────────────────────────
+// اللون ينربط باسم النظام. لو الألوان انقرت في طلب والأسماء في طلب ثاني، تغيير
+// اسم النظام («شبه مهروس» ← «مهروس») يخلّي الستيكرات تحمل الاسم الجديد بينما
+// خريطة الألوان باقية على القديم ← الستيكر يطلع أبيض. فكل قراءة للأسماء تبثّ
+// ألوانها معها، وإعدادات الصفحة تستقبلها فيبقى الاثنان متطابقين دائماً.
+type LabelColorsListener = (colors: Record<string, string>) => void;
+const labelColorsListeners = new Set<LabelColorsListener>();
+
+let lastLabelColors: Record<string, string> = {};
+
+/**
+ * ألوان آخر قراءة («تسمية ← ألوان»، '' = أبيض). مبنية من أسماء الأنظمة نفسها
+ * لا بتقسيم التسمية على « - » — لأن اسم النظام نفسه قد يحتوي « - »
+ * («شبه مهروس - مهروس») فيتقسّم غلط ويضيع لونه.
+ */
+export function getDietLabelColors(): Record<string, string> {
+  return lastLabelColors;
+}
+
+/** يستقبل «تسمية النظام ← ألوانه» ('' = أبيض) مع كل قراءة لأنظمة المستفيدين */
+export function onDietLabelColors(fn: LabelColorsListener): () => void {
+  labelColorsListeners.add(fn);
+  return () => { labelColorsListeners.delete(fn); };
+}
+
 async function readDietLabels(): Promise<Map<string, string>> {
   const read = (cols: string) => fetchAllRows((from, to) =>
     supabase.from('beneficiary_diets').select(`beneficiary_id, diet_id, diet_systems(${cols})`)
       .order('beneficiary_id').order('diet_id').range(from, to));
-  // english_name اختياري قبل allergies-diet-english-migration
-  let res = await read('name, english_name');
+  // english_name و color اختياريان قبل ترقياتهما
+  let res = await read('name, english_name, color');
+  if (res.error) res = await read('name, english_name');
   if (res.error) res = await read('name');
   const names = new Map<string, string[]>();
   if (res.error) return new Map();
-  type Row = { beneficiary_id: string; diet_systems: { name: string; english_name?: string | null } | null };
+  type Row = {
+    beneficiary_id: string;
+    diet_systems: { name: string; english_name?: string | null; color?: string | null } | null;
+  };
+  const colorOf = new Map<string, string>();
   for (const r of (res.data ?? []) as unknown as Row[]) {
     const n = r.diet_systems?.name?.trim();
     if (!n) continue;
     const en = r.diet_systems?.english_name?.trim();
     if (en) dietEnglishNames.set(n, en); else dietEnglishNames.delete(n);
+    const c = r.diet_systems?.color?.trim();
+    if (c) colorOf.set(n, c);
     const list = names.get(r.beneficiary_id) ?? [];
     if (!list.includes(n)) list.push(n);
     names.set(r.beneficiary_id, list);
   }
   const out = new Map<string, string>();
+  const labelColors: Record<string, string> = {};
   for (const [id, list] of names) {
     list.sort((a, b) => (a === NORMAL_DIET ? -1 : b === NORMAL_DIET ? 1 : a.localeCompare(b, 'ar')));
-    out.set(id, list.join(' - '));
+    const label = list.join(' - ');
+    out.set(id, label);
+    labelColors[label] = list.map(n => colorOf.get(n)).filter(Boolean).join(',');
   }
+  lastLabelColors = labelColors;
+  labelColorsListeners.forEach(fn => fn(labelColors));
   return out;
 }

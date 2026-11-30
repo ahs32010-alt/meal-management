@@ -13,7 +13,7 @@ import {
   WITHIN_DIET_SORT_LABELS, type WithinDietSort,
   colorsBackground,
 } from './ld-diet-order';
-import { fetchDietLabels } from './ld-fetch';
+import { fetchDietLabels, getDietLabelColors, onDietLabelColors } from './ld-fetch';
 import ColorPicker from '@/components/shared/ColorPicker';
 
 export const HEADER_KEY = 'ldStickerHeaderUrl';
@@ -138,28 +138,38 @@ export function useLdStickerSettings(): LdSettings {
     // ألوان الأنظمة: من الأنظمة الغذائية نفسها (diet_systems.color). من عنده أكثر
     // من نظام ملوّن ← ستيكره أشرطة بألوان أنظمته بنفس ترتيب أسمائها.
     (async () => {
-      const [sysRes, labels] = await Promise.all([
+      const [sysRes] = await Promise.all([
         supabase.from('diet_systems').select('name, color'),
         fetchDietLabels(),
       ]);
       if (sysRes.error || !sysRes.data) return;
-      const colorOf = new Map<string, string>();
+      // كل نظام باسمه كاملاً (حتى لو فيه « - »)، ثم تسميات المستفيدين بألوانها
+      // المحسوبة من أسماء أنظمتهم الفعلية — بلا تقسيم للنص.
+      const map: Record<string, string> = {};
       for (const r of sysRes.data as { name: string; color: string | null }[]) {
         const c = r.color?.trim();
-        if (c) colorOf.set(r.name.trim(), c);
+        if (c) map[r.name.trim()] = c;
       }
-      const map: Record<string, string> = {};
-      const add = (label: string) => {
-        if (!label || map[label] !== undefined) return;
-        const cs = label.split(' - ').map(n => colorOf.get(n.trim())).filter(Boolean) as string[];
-        if (cs.length) map[label] = cs.join(',');
-      };
-      colorOf.forEach((_, name) => add(name));
-      labels.forEach(add);
+      for (const [label, c] of Object.entries(getDietLabelColors())) {
+        if (c) map[label] = c;
+      }
       setDietColors(map);
       try { localStorage.setItem(DIET_COLORS_KEY, JSON.stringify(map)); } catch {}
     })();
   }, []);
+
+  // كل قراءة لأنظمة المستفيدين (فتح الصفحة، تحديث، تبويب ثاني) تجيب ألوانها
+  // معها — نحدّث الخريطة منها حتى ما يتأخر لون عن اسم نظام تغيّر.
+  useEffect(() => onDietLabelColors(incoming => {
+    setDietColors(prev => {
+      const next = { ...prev };
+      for (const [label, c] of Object.entries(incoming)) {
+        if (c) next[label] = c; else delete next[label];
+      }
+      try { localStorage.setItem(DIET_COLORS_KEY, JSON.stringify(next)); } catch {}
+      return next;
+    });
+  }), []);
 
   const setDietOrder = useCallback((order: string[]) => {
     setDietOrderState(order);
