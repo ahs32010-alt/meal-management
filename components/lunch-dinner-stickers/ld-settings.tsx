@@ -99,6 +99,17 @@ export interface LdSettings {
   setTierOptionsSort: (tier: number, v: OptionsSort) => void;
 }
 
+function isTierOptionsSort(v: unknown): v is TierOptionsSort {
+  return Array.isArray(v) && v.length === 3 && v.every(x => typeof x === 'string' && x in OPTIONS_SORT_LABELS);
+}
+
+function readLocalTierOptionsSort(): TierOptionsSort | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(OPTIONS_SORT_KEY) ?? 'null') as unknown;
+    return isTierOptionsSort(v) ? v : null;
+  } catch { return null; }
+}
+
 export function useLdStickerSettings(): LdSettings {
   const [headerUrl, setHeaderUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -123,10 +134,8 @@ export function useLdStickerSettings(): LdSettings {
       if (hidden) setHiddenColorsState(JSON.parse(hidden) as string[]);
       const within = localStorage.getItem(WITHIN_SORT_KEY);
       if (within === 'code' || within === 'villa') setWithinSortState(within);
-      const opts = JSON.parse(localStorage.getItem(OPTIONS_SORT_KEY) ?? 'null') as unknown;
-      if (Array.isArray(opts) && opts.length === 3 && opts.every(v => v in OPTIONS_SORT_LABELS)) {
-        setTierOptionsSortState(opts as TierOptionsSort);
-      }
+      const opts = readLocalTierOptionsSort();
+      if (opts) setTierOptionsSortState(opts);
     } catch {}
     // الترتيب وإظهاره: مشتركان في sticker_settings (لو الترقية اتشغّلت)
     (async () => {
@@ -143,6 +152,36 @@ export function useLdStickerSettings(): LdSettings {
         } else {
           setDietOrderState(row.diet_order ?? []);
         }
+      }
+    })();
+    // إعدادات الفرز: مشتركة في sticker_settings (sticker-sort-settings-migration).
+    // استعلام مستقل عشان غياب العمودين ما يعطّل قراءة الترتيب فوق. قيمة القاعدة
+    // تغلب المحلية؛ ولو القاعدة فاضية والجهاز عنده إعداد ← ننقله لها أول مرة.
+    (async () => {
+      const { data, error } = await supabase
+        .from('sticker_settings').select('tier_options_sort, within_sort').eq('id', 1).maybeSingle();
+      if (error) { sortSharedRef.current = false; return; }
+      sortSharedRef.current = true;
+      const row = data as { tier_options_sort: string[] | null; within_sort: string | null } | null;
+      const migrate: Record<string, unknown> = {};
+      if (isTierOptionsSort(row?.tier_options_sort)) {
+        setTierOptionsSortState(row.tier_options_sort);
+        try { localStorage.setItem(OPTIONS_SORT_KEY, JSON.stringify(row.tier_options_sort)); } catch {}
+      } else {
+        const local = readLocalTierOptionsSort();
+        if (local) migrate.tier_options_sort = local;
+      }
+      const w = row?.within_sort;
+      if (w === 'default' || w === 'code' || w === 'villa') {
+        setWithinSortState(w);
+        try { localStorage.setItem(WITHIN_SORT_KEY, w); } catch {}
+      } else {
+        const local = (() => { try { return localStorage.getItem(WITHIN_SORT_KEY); } catch { return null; } })();
+        if (local === 'code' || local === 'villa') migrate.within_sort = local;
+      }
+      if (Object.keys(migrate).length > 0) {
+        void supabase.from('sticker_settings')
+          .upsert({ id: 1, ...migrate, updated_at: new Date().toISOString() });
       }
     })();
     // ألوان الأنظمة: من الأنظمة الغذائية نفسها (diet_systems.color). من عنده أكثر
@@ -194,9 +233,18 @@ export function useLdStickerSettings(): LdSettings {
       .upsert({ id: 1, show_diet_order: v, updated_at: new Date().toISOString() });
   }, []);
 
+  // true = عمودا الفرز موجودان في sticker_settings ← الحفظ مشترك ودائم
+  const sortSharedRef = useRef(false);
+  const saveSortShared = (fields: Record<string, unknown>) => {
+    if (!sortSharedRef.current) return;
+    void supabase.from('sticker_settings')
+      .upsert({ id: 1, ...fields, updated_at: new Date().toISOString() });
+  };
+
   const setWithinSort = useCallback((v: WithinDietSort) => {
     setWithinSortState(v);
     try { localStorage.setItem(WITHIN_SORT_KEY, v); } catch {}
+    saveSortShared({ within_sort: v });
   }, []);
 
   const setTierOptionsSort = useCallback((tier: number, v: OptionsSort) => {
@@ -204,6 +252,7 @@ export function useLdStickerSettings(): LdSettings {
       const next = [...prev] as TierOptionsSort;
       next[tier] = v;
       try { localStorage.setItem(OPTIONS_SORT_KEY, JSON.stringify(next)); } catch {}
+      saveSortShared({ tier_options_sort: next });
       return next;
     });
   }, []);
